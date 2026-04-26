@@ -22,6 +22,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   X,
+  Bell,
+  Clock,
+  Check,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -33,6 +36,7 @@ interface Subscription {
   category: string
   renewalDate: string
   status: "active" | "cancelled"
+  lastUsed?: string // ISO date string
 }
 
 interface FormData {
@@ -70,6 +74,8 @@ export default function SmartSpendAI() {
     renewalDate: "",
   })
   const [editingId, setEditingId] = useState<number | null>(null)
+  const [showNotifications, setShowNotifications] = useState(false)
+  const [dismissedNotifications, setDismissedNotifications] = useState<number[]>([])
 
   // Load from localStorage
   useEffect(() => {
@@ -107,6 +113,23 @@ export default function SmartSpendAI() {
   const topExpensive = useMemo(
     () => [...activeSubscriptions].sort((a, b) => b.cost - a.cost).slice(0, 3),
     [activeSubscriptions]
+  )
+
+  // Unused subscriptions (not used for 10+ days)
+  const unusedSubscriptions = useMemo(() => {
+    const tenDaysAgo = new Date()
+    tenDaysAgo.setDate(tenDaysAgo.getDate() - 10)
+    return activeSubscriptions.filter((sub) => {
+      if (!sub.lastUsed) return true // Never marked as used
+      const lastUsedDate = new Date(sub.lastUsed)
+      return lastUsedDate < tenDaysAgo
+    })
+  }, [activeSubscriptions])
+
+  // Filter out dismissed notifications
+  const pendingNotifications = useMemo(
+    () => unusedSubscriptions.filter((sub) => !dismissedNotifications.includes(sub.id)),
+    [unusedSubscriptions, dismissedNotifications]
   )
 
   // Savings suggestions
@@ -147,6 +170,7 @@ export default function SmartSpendAI() {
             ...formData,
             cost: parseFloat(formData.cost),
             status: "active",
+            lastUsed: new Date().toISOString(), // Mark as used when added
           },
         ])
       }
@@ -182,6 +206,27 @@ export default function SmartSpendAI() {
     setFormData({ name: "", cost: "", category: "Other", renewalDate: "" })
     setEditingId(null)
     setCurrentPage("subscriptions")
+  }
+
+  const handleMarkAsUsed = (id: number) => {
+    setSubscriptions(
+      subscriptions.map((s) =>
+        s.id === id ? { ...s, lastUsed: new Date().toISOString() } : s
+      )
+    )
+  }
+
+  const handleDismissNotification = (id: number) => {
+    setDismissedNotifications((prev) => [...prev, id])
+  }
+
+  // Get days since last used
+  const getDaysSinceUsed = (lastUsed?: string): number => {
+    if (!lastUsed) return -1 // Never used
+    const last = new Date(lastUsed)
+    const now = new Date()
+    const diffTime = Math.abs(now.getTime() - last.getTime())
+    return Math.ceil(diffTime / (1000 * 60 * 60 * 24))
   }
 
   // Navigation items
@@ -233,6 +278,110 @@ export default function SmartSpendAI() {
 
   return (
     <div className="min-h-screen bg-background">
+      {/* Notification Modal */}
+      <AnimatePresence>
+        {showNotifications && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/50 z-50 flex items-end justify-center"
+            onClick={() => setShowNotifications(false)}
+          >
+            <motion.div
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 300 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-card w-full max-w-md rounded-t-3xl p-5 pb-8 max-h-[80vh] overflow-y-auto"
+            >
+              <div className="w-10 h-1 bg-muted rounded-full mx-auto mb-4" />
+              <div className="flex items-center justify-between mb-5">
+                <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
+                  <Bell className="size-5 text-primary" />
+                  Usage Alerts
+                </h3>
+                <motion.button
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => setShowNotifications(false)}
+                  className="size-8 rounded-full bg-secondary flex items-center justify-center"
+                >
+                  <X className="size-4 text-foreground" />
+                </motion.button>
+              </div>
+
+              {pendingNotifications.length === 0 ? (
+                <div className="text-center py-8">
+                  <div className="size-14 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-3">
+                    <CheckCircle2 className="size-7 text-emerald-600" />
+                  </div>
+                  <p className="text-muted-foreground">All subscriptions are being used regularly!</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-sm text-muted-foreground mb-4">
+                    These subscriptions haven&apos;t been used in over 10 days. Consider cancelling them to save money.
+                  </p>
+                  {pendingNotifications.map((sub) => {
+                    const daysSinceUsed = getDaysSinceUsed(sub.lastUsed)
+                    return (
+                      <motion.div
+                        key={sub.id}
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="bg-amber-50 rounded-2xl p-4 border border-amber-200"
+                      >
+                        <div className="flex items-start justify-between mb-3">
+                          <div>
+                            <p className="font-semibold text-foreground">{sub.name}</p>
+                            <div className="flex items-center gap-2 text-xs text-amber-700 mt-1">
+                              <Clock className="size-3" />
+                              <span>
+                                {daysSinceUsed === -1
+                                  ? "Never marked as used"
+                                  : `Not used for ${daysSinceUsed} days`}
+                              </span>
+                            </div>
+                          </div>
+                          <p className="text-sm font-bold text-orange-600">
+                            {"\u20B9"}{sub.cost.toLocaleString("en-IN")}/mo
+                          </p>
+                        </div>
+                        <div className="flex gap-2">
+                          <motion.button
+                            whileTap={{ scale: 0.95 }}
+                            onClick={() => {
+                              handleMarkAsUsed(sub.id)
+                              handleDismissNotification(sub.id)
+                            }}
+                            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-100 text-emerald-700 text-sm font-medium rounded-lg border border-emerald-200"
+                          >
+                            <Check className="size-3.5" />
+                            Still Using
+                          </motion.button>
+                          <motion.button
+                            whileTap={{ scale: 0.95 }}
+                            onClick={() => {
+                              handleToggleStatus(sub.id)
+                              handleDismissNotification(sub.id)
+                            }}
+                            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-red-100 text-red-700 text-sm font-medium rounded-lg border border-red-200"
+                          >
+                            <X className="size-3.5" />
+                            Cancel Sub
+                          </motion.button>
+                        </div>
+                      </motion.div>
+                    )
+                  })}
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Page Content */}
       <AnimatePresence mode="wait">
         {/* DASHBOARD PAGE */}
@@ -247,11 +396,25 @@ export default function SmartSpendAI() {
           >
             {/* Header */}
             <div className="mb-8">
-              <div className="flex items-center gap-2 mb-1">
-                <div className="size-8 rounded-xl bg-primary flex items-center justify-center">
-                  <Wallet className="size-4 text-primary-foreground" />
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 mb-1">
+                  <div className="size-8 rounded-xl bg-primary flex items-center justify-center">
+                    <Wallet className="size-4 text-primary-foreground" />
+                  </div>
+                  <h1 className="text-2xl font-bold text-foreground">SmartSpend</h1>
                 </div>
-                <h1 className="text-2xl font-bold text-foreground">SmartSpend</h1>
+                <motion.button
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => setShowNotifications(true)}
+                  className="relative size-10 rounded-full bg-card border border-border flex items-center justify-center"
+                >
+                  <Bell className="size-5 text-foreground" />
+                  {pendingNotifications.length > 0 && (
+                    <span className="absolute -top-1 -right-1 size-5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                      {pendingNotifications.length}
+                    </span>
+                  )}
+                </motion.button>
               </div>
               <p className="text-sm text-muted-foreground ml-10">Your AI financial assistant</p>
             </div>
@@ -454,12 +617,40 @@ export default function SmartSpendAI() {
                       </p>
                     </div>
 
-                    {sub.renewalDate && (
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-3 pb-3 border-b border-border/50">
-                        <Calendar className="size-3.5" />
-                        <span>Renews: {sub.renewalDate}</span>
+                    {/* Renewal and Last Used Info */}
+                    <div className="flex items-center justify-between text-xs text-muted-foreground mb-3 pb-3 border-b border-border/50">
+                      {sub.renewalDate && (
+                        <div className="flex items-center gap-1.5">
+                          <Calendar className="size-3.5" />
+                          <span>Renews: {sub.renewalDate}</span>
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="size-3.5" />
+                        <span>
+                          {sub.lastUsed
+                            ? getDaysSinceUsed(sub.lastUsed) === 0
+                              ? "Used today"
+                              : `Used ${getDaysSinceUsed(sub.lastUsed)}d ago`
+                            : "Never tracked"}
+                        </span>
                       </div>
-                    )}
+                    </div>
+
+                    {/* Mark as Used Button */}
+                    <motion.button
+                      whileTap={{ scale: 0.97 }}
+                      onClick={() => handleMarkAsUsed(sub.id)}
+                      className={cn(
+                        "w-full flex items-center justify-center gap-1.5 py-2 mb-3 text-sm font-medium rounded-lg transition-colors",
+                        getDaysSinceUsed(sub.lastUsed) >= 10 || getDaysSinceUsed(sub.lastUsed) === -1
+                          ? "bg-amber-100 text-amber-700 border border-amber-200"
+                          : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      )}
+                    >
+                      <Check className="size-3.5" />
+                      {getDaysSinceUsed(sub.lastUsed) === 0 ? "Marked as Used Today" : "Mark as Used"}
+                    </motion.button>
 
                     <div className="flex gap-2">
                       <motion.button
